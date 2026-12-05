@@ -1,0 +1,86 @@
+name: FrameGrabber-rs runtime base image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Runtime image tag
+        required: true
+        default: bookworm-v1
+      release_tag:
+        description: GitHub Release tag
+        required: true
+        default: frame-grabber-rs-runtime-bookworm-v1
+      retention_days:
+        description: Artifact retention days
+        required: false
+        default: "3"
+
+concurrency:
+  group: frame-grabber-rs-runtime-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build runtime base image
+        uses: docker/build-push-action@v6
+        with:
+          context: frame-grabber-rs-runtime
+          file: frame-grabber-rs-runtime/Dockerfile
+          platforms: linux/amd64
+          tags: frame-grabber-rs-runtime:${{ inputs.image_tag }}
+          push: false
+          load: true
+
+      - name: Export image archive
+        run: |
+          set -euo pipefail
+          image="frame-grabber-rs-runtime:${{ inputs.image_tag }}"
+          archive="frame-grabber-rs-runtime-${{ inputs.image_tag }}-linux-amd64.tar.gz"
+          docker save "$image" | gzip -9 > "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+          {
+            echo "### FrameGrabber-rs runtime base"
+            echo
+            echo "- Image: \`$image\`"
+            echo "- Archive: \`$archive\`"
+            echo "- SHA256: \`$(cut -d' ' -f1 "$archive.sha256")\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -lh "$archive" "$archive.sha256"
+
+      - name: Upload image archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: frame-grabber-rs-runtime-${{ inputs.image_tag }}-linux-amd64
+          path: |
+            frame-grabber-rs-runtime-${{ inputs.image_tag }}-linux-amd64.tar.gz
+            frame-grabber-rs-runtime-${{ inputs.image_tag }}-linux-amd64.tar.gz.sha256
+          retention-days: ${{ inputs.retention_days }}
+
+      - name: Publish image archive to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: FrameGrabber-rs runtime base ${{ inputs.image_tag }}
+          body: |
+            FrameGrabber-rs runtime base image for linux/amd64.
+
+            Use `docker load -i frame-grabber-rs-runtime-${{ inputs.image_tag }}-linux-amd64.tar.gz` to import it.
+          files: |
+            frame-grabber-rs-runtime-${{ inputs.image_tag }}-linux-amd64.tar.gz
+            frame-grabber-rs-runtime-${{ inputs.image_tag }}-linux-amd64.tar.gz.sha256
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
